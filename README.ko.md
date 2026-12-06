@@ -2,7 +2,7 @@
 
 [English](README.md) | **한국어**
 
-[Vercel AI SDK](https://ai-sdk.dev)(`ai` 7)용 토큰 사용량 미들웨어입니다. `streamText` 호출을 사용자가 중지하거나, 연결이 끊기거나, 오류로 끝나도 입력·출력 토큰 수를 알려 주고, 모든 숫자에 공급자가 **보고한 값(reported)** 인지 이 라이브러리가 **추정한 값(estimated)** 인지 표시합니다. `wrapLanguageModel` 로 붙이고 `tracker.summary()` 를 읽어 과금·한도·비용 대시보드에 쓰면 됩니다.
+[Vercel AI SDK](https://ai-sdk.dev)(`ai` 7)용 토큰 사용량 미들웨어입니다. `streamText`·`generateText` 호출을 사용자가 중지하거나, 연결이 끊기거나, 오류로 끝나도 입력·출력 토큰 수를 알려 주고, 모든 숫자에 공급자가 **보고한 값(reported)** 인지 이 라이브러리가 **추정한 값(estimated)** 인지 표시합니다. `wrapLanguageModel` 로 붙이고 `tracker.summary()` 를 읽어 과금·한도·비용 대시보드에 쓰면 됩니다.
 
 ![데모의 터미널 출력: 스트림이 끝나는 네 가지 방식에서 AI SDK 가 주는 값과 abort-usage 가 주는 값을 나란히 비교](docs/images/demo-table.ko.png)
 
@@ -92,7 +92,9 @@ abort estimated low [ 'heuristic-estimate', 'upstream-may-continue' ]
 | 공급자 오류 | `onError`, 이어서 `onFinish` | `onFinish`(`onError` 에서 읽으면 이중 과금) |
 | 다단계 중지 | `onAbort` | `onAbort` |
 
-즉 `onFinish` 와 `onAbort` 로 모든 종료를 정확히 한 번씩 덮습니다. 모델 객체 하나를 여러 요청이 공유한다면 tracker 대신 `usageMiddleware({ onStep })` 을 쓰세요(예제 2). 콜백과 상관없이 끝난 단계마다 한 번 호출됩니다. 이 순서는 SDK 동작이라 다른 `ai` 버전에서는 달라질 수 있고, `npm test` 의 콜백 순서 테스트(`test/finish.test.ts`, `test/abort.test.ts`, `test/error.test.ts`, `test/multistep.test.ts`)가 네 종료 방식 모두를 설치된 버전에서 확인합니다.
+즉 `onFinish` 와 `onAbort` 로 모든 종료를 정확히 한 번씩 덮습니다.
+
+`generateText` 에는 콜백이 없습니다. 중지·실패한 호출은 예외를 던지므로 `tracker.summary()` 는 호출 뒤가 아니라 `finally`(또는 `catch`) 블록에서 읽으세요. 모델 객체 하나를 여러 요청이 공유한다면 tracker 대신 `usageMiddleware({ onStep })` 을 쓰세요(예제 2). 콜백과 상관없이 끝난 단계마다 한 번 호출됩니다. 이 순서는 SDK 동작이라 다른 `ai` 버전에서는 달라질 수 있고, `npm test` 의 콜백 순서 테스트(`test/finish.test.ts`, `test/abort.test.ts`, `test/error.test.ts`, `test/multistep.test.ts`)가 네 종료 방식 모두를 설치된 버전에서 확인합니다.
 
 ## 핵심 개념
 
@@ -117,7 +119,7 @@ flowchart LR
 
 | 이름 | 하는 일 | 주요 인자 | 반환 |
 |---|---|---|---|
-| `usageMiddleware(options)` | AI SDK `LanguageModelMiddleware`(`wrapStream`). 여러 요청이 공유해도 됩니다. | 모델 호출마다 한 번 불리는 `onStep(step)`; `estimator`; `warnUpstreamMayContinue`(기본 `true`); `onCallbackError`(기본 `console.warn`) | `LanguageModelMiddleware` |
+| `usageMiddleware(options)` | AI SDK `LanguageModelMiddleware`(`wrapStream`, `wrapGenerate`). 여러 요청이 공유해도 됩니다. | 모델 호출마다 한 번 불리는 `onStep(step)`; `estimator`; `warnUpstreamMayContinue`(기본 `true`); `onCallbackError`(기본 `console.warn`) | `LanguageModelMiddleware` |
 | `createUsageTracker(options?)` | 요청 하나의 단계를 모으는 도우미. | 위와 같은 옵션, `onStep` 은 선택 | `UsageTracker`: `middleware`, `wrap(model)`, `steps`(끝난 단계), `summary()` |
 | `summarize(steps)` | `onStep` 으로 모은 `StepUsage[]` 를 합산. | `StepUsage[]` | `UsageSummary` |
 | `charClassEstimator(coefficients?)` | 기본 추정기: 문자군(한글·CJK·단어·공백·기호)별 문자당 토큰 계수. 의존성 없음. | 일부 `CharClassCoefficients` | `TokenEstimator` |
@@ -208,7 +210,7 @@ json            8    229     227 (  -0.9%)      188 ( -17.9%)
 
 ## 한계
 
-- `streamText` 만 다룹니다. `generateText`(`wrapGenerate`)는 아직 지원하지 않습니다.
+- `streamText` 와 `generateText` 를 다룹니다. 중지·실패한 `generateText` 는 출력이 전혀 보이지 않아 출력은 0 이고 그 step 은 하한입니다(`upstream-may-continue`). 입력은 프롬프트로 추정합니다. `summary().complete` 는 열린 step 이 없다는 뜻일 뿐입니다.
 - `ai` 7(미들웨어 규격 `v4`)용입니다. `ai` 6 에서는 시험하지 않았습니다.
 - 소비자가 `abortSignal` 없이 그냥 읽기를 멈추면, 그 취소가 미들웨어까지 전달되는지는 SDK 에 달려 있습니다. 전달되지 않으면 `summary()` 에서 단계가 `open` 으로 남습니다. `streamText` 에 `abortSignal` 을 넘기세요.
 - 스트림이 끝나기 전에 오는 공급자 사용량(예: 초기 입력 토큰 수)은 아직 읽지 않으므로, 중단된 단계의 입력은 항상 `estimated` 입니다.
@@ -238,7 +240,7 @@ json            8    229     227 (  -0.9%)      188 ( -17.9%)
 
 ```bash
 npm install
-npm test          # 타입 검사 + 테스트 32개, API 키 불필요
+npm test          # 타입 검사 + 테스트 40개, API 키 불필요
 npm run build
 ```
 

@@ -3,7 +3,13 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-06
+
+### Added
+- `generateText` is recorded too (`wrapGenerate`): a finished call is one step with the provider's numbers (`reported`); a call stopped by `abortSignal` or failing in the provider is one `abort`/`error` step with an estimated input, output 0 and the `upstream-may-continue` warning. The original error is rethrown unchanged. `streamText` behaviour is unchanged.
+
+### Changed
+- `generateText` now counts. If you used the same tracker with `generateText` before, `summary()` totals can grow, because those calls were recorded as 0 tokens (and looked `exact`) until now.
 
 ## [0.1.1] - 2026-11-27
 

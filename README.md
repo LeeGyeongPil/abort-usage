@@ -2,7 +2,7 @@
 
 **English** | [한국어](README.ko.md)
 
-Token usage middleware for the [Vercel AI SDK](https://ai-sdk.dev) (`ai` 7) that still gives you input and output token counts when a `streamText` call is stopped by the user, cut off, or fails, and labels every number as `reported` by the provider or `estimated` by this library. Add it with `wrapLanguageModel`, then read `tracker.summary()` for billing, quotas or cost dashboards.
+Token usage middleware for the [Vercel AI SDK](https://ai-sdk.dev) (`ai` 7) that still gives you input and output token counts when a `streamText` or `generateText` call is stopped by the user, cut off, or fails, and labels every number as `reported` by the provider or `estimated` by this library. Add it with `wrapLanguageModel`, then read `tracker.summary()` for billing, quotas or cost dashboards.
 
 ![Terminal output of the demo: for four ways a stream can end, what the AI SDK reports next to what abort-usage reports](docs/images/demo-table.png)
 
@@ -92,7 +92,9 @@ Which callback fires depends on how the request ends. Measured with `ai` 7.0.183
 | Provider error | `onError`, then `onFinish` | `onFinish` (not `onError`, or the request is billed twice) |
 | Multi-step stop | `onAbort` | `onAbort` |
 
-So `onFinish` plus `onAbort` cover every ending exactly once. If you share one model object between many requests, skip the tracker and use `usageMiddleware({ onStep })` (Example 2): it fires once per ended step regardless of callbacks. This order is SDK behaviour and may change in other `ai` versions; the callback-order tests in `npm test` (`test/finish.test.ts`, `test/abort.test.ts`, `test/error.test.ts`, `test/multistep.test.ts`) check all four endings against the installed version.
+So `onFinish` plus `onAbort` cover every ending exactly once.
+
+`generateText` has no callbacks: a stopped or failed call throws, so read `tracker.summary()` in a `finally` (or `catch`) block, not after the call returns. If you share one model object between many requests, skip the tracker and use `usageMiddleware({ onStep })` (Example 2): it fires once per ended step regardless of callbacks. This order is SDK behaviour and may change in other `ai` versions; the callback-order tests in `npm test` (`test/finish.test.ts`, `test/abort.test.ts`, `test/error.test.ts`, `test/multistep.test.ts`) check all four endings against the installed version.
 
 ## Core concepts
 
@@ -117,7 +119,7 @@ Mixed example (the demo's `multistep-abort` row): step 1 finished and the provid
 
 | Name | What it does | Main arguments | Returns |
 |---|---|---|---|
-| `usageMiddleware(options)` | AI SDK `LanguageModelMiddleware` (`wrapStream`). Safe to share between requests. | `onStep(step)` called once per model call; `estimator`; `warnUpstreamMayContinue` (default `true`); `onCallbackError` (default `console.warn`) | `LanguageModelMiddleware` |
+| `usageMiddleware(options)` | AI SDK `LanguageModelMiddleware` (`wrapStream`, `wrapGenerate`). Safe to share between requests. | `onStep(step)` called once per model call; `estimator`; `warnUpstreamMayContinue` (default `true`); `onCallbackError` (default `console.warn`) | `LanguageModelMiddleware` |
 | `createUsageTracker(options?)` | Per-request helper that collects steps. | same options as above, `onStep` optional | `UsageTracker`: `middleware`, `wrap(model)`, `steps` (ended steps), `summary()` |
 | `summarize(steps)` | Sums `StepUsage[]` collected through `onStep`. | `StepUsage[]` | `UsageSummary` |
 | `charClassEstimator(coefficients?)` | Default estimator: tokens per character by class (Hangul, CJK, word, space, symbol). No dependencies. | partial `CharClassCoefficients` | `TokenEstimator` |
@@ -208,7 +210,7 @@ json            8    229     227 (  -0.9%)      188 ( -17.9%)
 
 ## Limits
 
-- `streamText` only. `generateText` (`wrapGenerate`) is not covered yet.
+- `streamText` and `generateText` are covered. A stopped or failed `generateText` shows no output at all, so its output is 0 and the step is a lower bound (`upstream-may-continue`); the input is estimated from the prompt. `summary().complete` only means that no step is still open.
 - Written for `ai` 7 (middleware spec `v4`). It is not tested with `ai` 6.
 - If the consumer simply stops reading without passing an `abortSignal`, whether the SDK propagates the cancel to the middleware depends on the SDK; otherwise the step stays `open` in `summary()`. Pass the `abortSignal` to `streamText`.
 - Provider usage that arrives before the stream ends (for example an early input count) is not read yet, so input of a stopped step is always `estimated`.
@@ -238,7 +240,7 @@ json            8    229     227 (  -0.9%)      188 ( -17.9%)
 
 ```bash
 npm install
-npm test          # type check + 32 tests, no API key
+npm test          # type check + 40 tests, no API key
 npm run build
 ```
 
