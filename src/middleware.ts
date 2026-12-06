@@ -110,36 +110,71 @@ export function createMiddleware(options: UsageMiddlewareOptions, hooks: Middlew
     });
   };
 
+  // Shared by wrapStream and wrapGenerate: opens a step and returns a `finish` that closes it exactly once.
+  const openStep = (params: StreamParams) => {
+    const collector = newCollector(params);
+    hooks.opened?.(collector);
+    const signal: AbortSignal | undefined = params.abortSignal;
+
+    // Closes the step once and tells the outside world. Safe to call many times.
+    const finish = (outcome: Parameters<StepCollector['close']>[0], error?: string): void => {
+      signal?.removeEventListener('abort', onAbort);
+      const step = collector.close(outcome, error);
+      if (!step) return;
+      try {
+        hooks.closed?.(collector, step);
+      } catch (e) {
+        reportCallbackError(e);
+      }
+      emit(step);
+    };
+    // `onAbort` runs before the SDK's own onAbort callback and before the stream is cancelled.
+    function onAbort(): void {
+      finish('abort', messageOf(signal?.reason));
+    }
+
+    if (signal?.aborted) {
+      // already aborted before the call started: nothing will be produced, count the prompt only
+      finish('abort', messageOf(signal.reason));
+    } else {
+      signal?.addEventListener('abort', onAbort, { once: true });
+    }
+    return { collector, signal, finish };
+  };
+
   return {
     specificationVersion: 'v4',
-    wrapStream: async ({ doStream, params }) => {
-      const collector = newCollector(params);
-      hooks.opened?.(collector);
-      const signal: AbortSignal | undefined = params.abortSignal;
+    wrapGenerate: async ({ doGenerate, params }) => {
+      const { collector, signal, finish } = openStep(params);
 
-      // Closes the step once and tells the outside world. Safe to call many times.
-      const finish = (outcome: Parameters<StepCollector['close']>[0], error?: string): void => {
-        signal?.removeEventListener('abort', onAbort);
-        const step = collector.close(outcome, error);
-        if (!step) return;
-        try {
-          hooks.closed?.(collector, step);
-        } catch (e) {
-          reportCallbackError(e);
+      let result: Awaited<ReturnType<typeof doGenerate>>;
+      try {
+        result = await doGenerate();
+      } catch (error) {
+        finish(signal?.aborted ? 'abort' : 'error', messageOf(error));
+        throw error;
+      }
+
+      try {
+        for (const part of (result.content ?? []) as Part[]) {
+          if (part.type === 'text' && typeof part.text === 'string') collector.addText(part.text);
+          else if (part.type === 'reasoning' && typeof part.text === 'string') collector.addReasoning(part.text);
+          else if (part.type === 'tool-call' && typeof part.input === 'string') collector.addToolCall(part.input);
         }
-        emit(step);
-      };
-      // `onAbort` runs before the SDK's own onAbort callback and before the stream is cancelled.
-      function onAbort(): void {
-        finish('abort', messageOf(signal?.reason));
+        const reason = (result.finishReason as { unified?: unknown } | undefined)?.unified;
+        collector.setFinish(
+          typeof reason === 'string' ? reason : undefined,
+          readFinishUsage(result as unknown as Part),
+        );
+        finish('finish');
+      } catch (e) {
+        reportCallbackError(e); // bookkeeping problems must never change the result
+        finish('finish');
       }
-
-      if (signal?.aborted) {
-        // already aborted before the call started: nothing will stream, count the prompt only
-        finish('abort', messageOf(signal.reason));
-      } else {
-        signal?.addEventListener('abort', onAbort, { once: true });
-      }
+      return result;
+    },
+    wrapStream: async ({ doStream, params }) => {
+      const { collector, signal, finish } = openStep(params);
 
       let result: Awaited<ReturnType<typeof doStream>>;
       try {
